@@ -935,6 +935,14 @@ function bootFromCertParam(){
   if(!d) return false;
   try{
     LAST = {correct:d.c||0, total:d.t||0, pct:d.p||0, date:new Date(), serial:"MTH-" + String(Date.now()).slice(-6)};
+    try{
+      el('rPct').textContent = LAST.pct + '%';
+      el('ring').style.background = 'conic-gradient(var(--turq) ' + (LAST.pct*3.6) + 'deg,#EFE6D0 0deg)';
+      el('rCorrect').textContent = LAST.correct;
+      el('rWrong').textContent = Math.max(0, LAST.total - LAST.correct);
+      el('rTotal').textContent = LAST.total;
+      el('rMsg').textContent = LAST.pct>=50 ? 'مبروك لقد نجحت' : 'محتاج مراجعة تانية';
+    }catch(e){ console.error('cert stats:', e); }
     el('nameCert').value = d.n || "";
     el('schoolCert').value = d.sc || "";
     show('scResult');
