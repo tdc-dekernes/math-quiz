@@ -831,6 +831,8 @@ function drawCert(){
   x.fillText('قسم التطوير التكنولوجي', 780, 680);
 }
 
+try{ bootFromCertParam(); }catch(e){ console.error('cert boot:', e); }
+
 el('certBtn').addEventListener('click',function(){
   el('certBox').classList.add('on');
   drawCert();
@@ -1005,7 +1007,8 @@ function showCertOverlay(dataURL){
   row.style.cssText = "display:flex;gap:10px;flex-wrap:wrap;justify-content:center";
 
   var open = document.createElement("a");
-  open.href = certPageLink(); open.target = "_blank"; open.rel = "noopener";
+  open.href = (typeof window.__certUrl === "string" && window.__certUrl) ? window.__certUrl : certPageLink();
+  open.target = "_blank"; open.rel = "noopener";
   open.textContent = "افتح في متصفح";
   open.style.cssText = "background:#F5C542;color:#4A3706;border-radius:999px;padding:12px 20px;font-size:16px;font-weight:800;text-decoration:none";
 
@@ -1021,10 +1024,64 @@ function showCertOverlay(dataURL){
   try{ box.scrollTop = 0; }catch(e){}
 }
 
+/* ===== ضغطة واحدة: افتح الشهادة في كروم ومعاها بياناتها ===== */
+function certPack(){
+  var nm = (el('nameCert').value||'').trim();
+  var sc = (el('schoolCert').value||'').trim();
+  var d = (typeof LAST !== 'undefined' && LAST) ? LAST : {correct:0,total:0,pct:0,serial:''};
+  var data = {n:nm, sc:sc, c:d.correct||0, t:d.total||0, p:d.pct||0, ps:(d.pct>=50)?1:0, a:d.total||0, e:0, dt:''};
+  var b64 = "";
+  try{ b64 = btoa(unescape(encodeURIComponent(JSON.stringify(data)))); }catch(e){ b64 = ""; }
+  return {data:data, b64:b64, url: location.origin + location.pathname + "?cert=" + encodeURIComponent(b64)};
+}
+function certIntentUrl(target){
+  try{
+    var u = new URL(target);
+    return "intent://" + u.host + u.pathname + u.search +
+      "#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=" + encodeURIComponent(target) + ";end";
+  }catch(e){ return target; }
+}
+function openCertInBrowser(){
+  var pack = certPack();
+  window.__certUrl = pack.url;
+  if(CERT_IOS){
+    try{
+      if(navigator.share){
+        var pr = navigator.share({title: "شهادة " + (pack.data.n||""), text: "افتح اللينك ده في سفاري أو كروم وحمّل شهادتك.", url: pack.url});
+        if(pr && pr.catch) pr.catch(function(){});
+        return true;
+      }
+    }catch(e){}
+    return false;
+  }
+  try{ location.href = certIntentUrl(pack.url); return true; }catch(e){ return false; }
+}
+function bootFromCertParam(){
+  var p = "";
+  try{ p = new URLSearchParams(location.search).get("cert") || ""; }catch(e){ p = ""; }
+  if(!p) return false;
+  var d = null;
+  try{ d = JSON.parse(decodeURIComponent(escape(atob(p)))); }catch(e){ return false; }
+  if(!d) return false;
+  try{
+    LAST = {correct:d.c||0, total:d.t||0, pct:d.p||0, date:new Date(), serial:"MTH-" + String(Date.now()).slice(-6)};
+    el('nameCert').value = d.n || "";
+    el('schoolCert').value = d.sc || "";
+    show('scResult');
+    el('certBox').classList.add('on');
+    drawCert();
+    return true;
+  }catch(e){ console.error("cert boot:", e); return false; }
+}
+
 el('dlBtn').addEventListener('click',function(){
   drawCert();
   var nm=(el('nameCert').value||'شهادة').trim().replace(/\s+/g,'-');
-  if(CERT_INAPP){ showCertOverlay(el('certCanvas').toDataURL('image/png')); return; }
+  if(CERT_INAPP){
+    var opened = openCertInBrowser();
+    showCertOverlay(el('certCanvas').toDataURL('image/png'));
+    return;
+  }
   var blob=certBlobFromURL(el('certCanvas').toDataURL('image/png'));
   showCertPreview(blob, blob, el);
   deliverCert(blob,'شهادة-رياضيات-'+nm+'.png');
