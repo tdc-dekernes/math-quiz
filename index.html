@@ -686,14 +686,143 @@ el('certBtn').addEventListener('click',function(){
   drawCert();
   el('certBox').scrollIntoView({behavior:'smooth',block:'start'});
 });
+/* PDF بحجم A4 أفقي، صورة واحدة على الصفحة كلها */
+function buildPDF(jpeg, iw, ih){
+  var PW = 841.89, PH = 595.28;
+  var parts = []; var len = 0;
+  var push = function(u){
+    if(typeof u === "string"){
+      var b = new Uint8Array(u.length);
+      for(var i=0;i<u.length;i++) b[i] = u.charCodeAt(i) & 0xff;
+      parts.push(b); len += b.length;
+    } else { parts.push(u); len += u.length; }
+  };
+  var offs = {};
+  push("%PDF-1.4\n");
+  offs[1] = len; push("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+  offs[2] = len; push("2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
+  offs[3] = len; push("3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 "+PW+" "+PH+"] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>\nendobj\n");
+  offs[4] = len;
+  push("4 0 obj\n<< /Type /XObject /Subtype /Image /Width "+iw+" /Height "+ih+" /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length "+jpeg.length+" >>\nstream\n");
+  push(jpeg);
+  push("\nendstream\nendobj\n");
+  var content = "q "+PW+" 0 0 "+PH+" 0 0 cm /Im0 Do Q";
+  offs[5] = len;
+  push("5 0 obj\n<< /Length "+content.length+" >>\nstream\n"+content+"\nendstream\nendobj\n");
+  var xref = len;
+  push("xref\n0 6\n0000000000 65535 f \n");
+  for(var i=1;i<=5;i++) push(String(offs[i]).padStart(10,"0")+" 00000 n \n");
+  push("trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n"+xref+"\n%%EOF\n");
+  var total = new Uint8Array(len); var at = 0;
+  for(var j=0;j<parts.length;j++){ total.set(parts[j], at); at += parts[j].length; }
+  return total;
+}
+
+/* ===== تنزيل الشهادة: بيشتغل على الديسكتوب والموبايل وجوه فيسبوك/إنستجرام ===== */
+var CERT_UA = (navigator.userAgent || "");
+var CERT_IOS = /iPad|iPhone|iPod/.test(CERT_UA) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+var CERT_INAPP = /FBAN|FBAV|FB_IAB|FB4A|Instagram|Messenger|Line\/|MicroMessenger|Twitter/i.test(CERT_UA);
+
+function certBlobFromURL(url){
+  var parts = String(url).split(",");
+  var mime = (parts[0].match(/data:([^;]+)/) || [])[1] || "image/png";
+  var bin = atob(parts[1] || "");
+  var u8 = new Uint8Array(bin.length);
+  for(var i=0;i<bin.length;i++) u8[i] = bin.charCodeAt(i);
+  return new Blob([u8], {type: mime});
+}
+
+function certPanel(getEl){
+  var box = document.getElementById("certHelp");
+  if(box) return box;
+  var cv = getEl("certCanvas");
+  if(!cv || !cv.parentNode) return null;
+  box = document.createElement("div");
+  box.id = "certHelp";
+  box.style.cssText = "margin:14px auto 0;max-width:720px;text-align:center";
+  var img = document.createElement("img");
+  img.id = "certPreview";
+  img.alt = "الشهادة جاهزة للحفظ";
+  img.style.cssText = "width:100%;border:1px solid #E6DCC4;border-radius:14px;background:#fff;display:block";
+  var p = document.createElement("p");
+  p.style.cssText = "margin:10px 0 6px;font-size:15px;line-height:1.9;color:#3A554F";
+  p.textContent = "لو التحميل ما اشتغلش عندك: اضغط مطوّل على الصورة اللي فوق واختار «حفظ الصورة»، أو افتح الصفحة في Chrome أو Safari وحمّلها من هناك.";
+  var a = document.createElement("a");
+  a.id = "certOpen"; a.target = "_blank"; a.rel = "noopener"; a.href = "#";
+  a.style.cssText = "display:inline-block;font-size:15px;color:#0E7C6B;text-decoration:underline";
+  a.textContent = "افتح الملف في تاب جديد";
+  box.appendChild(img); box.appendChild(p); box.appendChild(a);
+  cv.parentNode.insertBefore(box, cv.nextSibling);
+  return box;
+}
+
+function showCertPreview(imgBlob, fileBlob, getEl){
+  try{
+    if(!imgBlob) return;
+    if(!certPanel(getEl)) return;
+    var img = document.getElementById("certPreview");
+    var lnk = document.getElementById("certOpen");
+    if(img) img.src = URL.createObjectURL(imgBlob);
+    if(lnk) lnk.href = URL.createObjectURL(fileBlob || imgBlob);
+  }catch(e){ console.error("cert preview:", e); }
+}
+
+function certAnchorDownload(blob, filename){
+  try{
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url; a.download = filename; a.rel = "noopener";
+    a.style.display = "none";
+    document.body.appendChild(a); a.click();
+    setTimeout(function(){ if(a.parentNode) a.remove(); }, 60000);
+    setTimeout(function(){ URL.revokeObjectURL(url); }, 300000);
+    return true;
+  }catch(e){ console.error("cert download:", e); return false; }
+}
+
+/* مشاركة النظام الأول على الموبايل (جوه فيسبوك وآيفون مفيش تحميل مباشر)، وبعدها التنزيل العادي */
+function deliverCert(blob, filename){
+  if(!blob) return;
+  var file = null;
+  try{ if(typeof File === "function") file = new File([blob], filename, {type: blob.type || "application/octet-stream"}); }catch(e){}
+  var canShareFiles = !!(file && navigator.share && navigator.canShare && navigator.canShare({files:[file]}));
+  if(canShareFiles && (CERT_IOS || CERT_INAPP)){
+    try{
+      var pr = navigator.share({files:[file], title: filename});
+      if(pr && pr.catch) pr.catch(function(err){ if(!err || err.name !== "AbortError") certAnchorDownload(blob, filename); });
+      return;
+    }catch(e){}
+  }
+  certAnchorDownload(blob, filename);
+}
+
 el('dlBtn').addEventListener('click',function(){
   drawCert();
-  var a=document.createElement('a');
   var nm=(el('nameCert').value||'شهادة').trim().replace(/\s+/g,'-');
-  a.download='شهادة-رياضيات-'+nm+'.png';
-  a.href=el('certCanvas').toDataURL('image/png');
-  a.click();
+  var blob=certBlobFromURL(el('certCanvas').toDataURL('image/png'));
+  showCertPreview(blob, blob, el);
+  deliverCert(blob,'شهادة-رياضيات-'+nm+'.png');
 });
+(function(){
+  var dl=el('dlBtn');
+  if(!dl||!dl.parentNode) return;
+  var b=document.createElement('button');
+  b.className='btn btn-ghost'; b.id='pdfBtn'; b.textContent='تحميل الشهادة PDF';
+  b.addEventListener('click',function(){
+    drawCert();
+    var nm=(el('nameCert').value||'شهادة').trim().replace(/\s+/g,'-');
+    var cv=el('certCanvas');
+    try{
+      var jpeg=cv.toDataURL('image/jpeg',0.94).split(',')[1];
+      var bin=atob(jpeg); var bytes=new Uint8Array(bin.length);
+      for(var i=0;i<bin.length;i++) bytes[i]=bin.charCodeAt(i);
+      var pdfBlob=new Blob([buildPDF(bytes,cv.width,cv.height)],{type:'application/pdf'});
+      showCertPreview(certBlobFromURL(cv.toDataURL('image/png')), pdfBlob, el);
+      deliverCert(pdfBlob,'شهادة-رياضيات-'+nm+'.pdf');
+    }catch(e){ console.error('PDF export failed:', e); }
+  });
+  dl.parentNode.insertBefore(b, dl.nextSibling);
+})();
 el('printBtn').addEventListener('click',function(){
   drawCert();
   var url=el('certCanvas').toDataURL('image/png');
